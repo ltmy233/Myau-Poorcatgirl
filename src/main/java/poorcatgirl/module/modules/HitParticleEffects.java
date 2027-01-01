@@ -30,7 +30,7 @@ public class HitParticleEffects extends Module {
 
     @EventTarget
     public void onAttack(AttackEvent event) {
-        if (!this.isEnabled()) return;
+        if (!this.isEnabled() || FuriahVisuals.active()) return;
         if (!(event.getTarget() instanceof EntityLivingBase)) return;
 
         EntityLivingBase target = (EntityLivingBase) event.getTarget();

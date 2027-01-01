@@ -4,6 +4,7 @@ import poorcatgirl.module.Module;
 import poorcatgirl.Poorcatgirl;
 import poorcatgirl.ui.ClickGui;
 import poorcatgirl.ui.Lang;
+import poorcatgirl.property.properties.FloatProperty;
 import poorcatgirl.property.properties.ModeProperty;
 import poorcatgirl.property.properties.ColorProperty;
 import net.minecraft.client.Minecraft;
@@ -14,11 +15,21 @@ public class GuiModule extends Module {
     private ClickGui clickGui;
     public final ModeProperty language = new ModeProperty("language", 0, new String[]{"中文", "EN"});
     public final ColorProperty accentColor = new ColorProperty("accent-color", 0xFF66FF);
+    /** ClickGui 字体放大倍数，只影响文字，不影响面板行高。1.0 = MC 原始字号。 */
+    public final FloatProperty fontScale = new FloatProperty("clickgui-font-scale", 1.3F, 0.75F, 1.5F);
 
     public static int getAccentColor() {
         GuiModule gui = Poorcatgirl.moduleManager == null ? null
                 : (GuiModule) Poorcatgirl.moduleManager.modules.get(GuiModule.class);
         return 0xFF000000 | (gui == null ? 0xFF66FF : gui.accentColor.getValue() & 0xFFFFFF);
+    }
+
+    public static float getFontScale() {
+        GuiModule gui = Poorcatgirl.moduleManager == null ? null
+                : (GuiModule) Poorcatgirl.moduleManager.modules.get(GuiModule.class);
+        if (gui == null) return 1.3F;
+        float v = gui.fontScale.getValue();
+        return v < 0.75F ? 0.75F : (v > 1.5F ? 1.5F : v);
     }
 
     public GuiModule() {
@@ -34,7 +45,7 @@ public class GuiModule extends Module {
         if (Keyboard.isRepeatEvent()) {
             return;
         }
-        if(clickGui == null){
+        if (clickGui == null) {
             clickGui = new ClickGui();
         }
         mc.displayGuiScreen(clickGui);

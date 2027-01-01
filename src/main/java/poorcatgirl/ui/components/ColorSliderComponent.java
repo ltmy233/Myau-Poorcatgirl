@@ -37,10 +37,11 @@ public class ColorSliderComponent implements Component {
         int x = parentModule.category.getX() + 4;
         int y = parentModule.category.getY() + offsetY;
         int width = parentModule.category.getWidth() - 8;
-        GL11.glPushMatrix();
-        GL11.glScaled(0.5, 0.5, 0.5);
-        Minecraft.getMinecraft().fontRendererObj.drawStringWithShadow(Lang.t(property.getName()).replace("-", " ") + ": " + ChatColors.formatColor(property.formatValue()), (float) (x * 2), (float) ((int) ((float) (this.parentModule.category.getY() + this.offsetY + 3) * 2.0F)), -1);
-        GL11.glPopMatrix();
+        String text = Lang.t(property.getName()).replace("-", " ") + ": " + ChatColors.formatColor(property.formatValue());
+        float scale = poorcatgirl.ui.UiText.fit(Minecraft.getMinecraft().fontRendererObj, text,
+                poorcatgirl.ui.UiText.settingsScale(), width - 20.0F, 0.5F);
+        poorcatgirl.ui.UiText.drawInRow(Minecraft.getMinecraft().fontRendererObj, text,
+                x, y, 10.0F, -1, true, scale);
         if (!draggingHue && !draggingSat && !draggingBri) {
             Color color = new Color(property.getValue());
             float[] hsb = Color.RGBtoHSB(color.getRed(), color.getGreen(), color.getBlue(), null);

@@ -23,6 +23,8 @@ public final class WallpaperPlayer {
     private static final Logger logger = LogManager.getLogger();
     private static final WallpaperPlayer INSTANCE = new WallpaperPlayer();
     private static final long FADE_NANOS = 300_000_000L;
+    /** 超过这么久没画过背景，就当壁纸不在屏幕上，把声音也停掉。 */
+    private static final long IDLE_AFTER_NANOS = 700_000_000L;
 
     private static final class FrameData {
         final int index;
@@ -65,6 +67,10 @@ public final class WallpaperPlayer {
     private long mp4Uploads;
     private long mp4LogAt;
 
+    private final WallpaperAudio audio = new WallpaperAudio();
+    private File audioSrc;
+    private volatile long lastDraw;
+
     private WallpaperInfo info;
     private WallpaperInfo pending;
     private int texCur;
@@ -86,6 +92,7 @@ public final class WallpaperPlayer {
                         running = false;
                         Process p = mp4Process;
                         if (p != null) p.destroy();
+                        audio.stop();
                     } catch (Throwable ignored) {
                     }
                 }
@@ -102,6 +109,53 @@ public final class WallpaperPlayer {
         paused = true;
     }
 
+    /**
+     * 每个 tick 调一次。壁纸看不见了（进世界、界面不再画背景）就暂停声音，
+     * 回来时接着放。这里只暂停不停止，声音和视频都卡在 ffmpeg 的管道上，
+     * 恢复后两边仍然同步。
+     */
+    public void tick() {
+        if (!audio.isRunning()) return;
+        boolean idle = paused || shouldIdle();
+        if (!idle) {
+            long last = lastDraw;
+            idle = last != 0L && System.nanoTime() - last > IDLE_AFTER_NANOS;
+        }
+        audio.setPaused(idle);
+    }
+
+    private void syncAudio(WallpaperManager mgr, WallpaperInfo sel) {
+        if (audio.hasFailed()) return;
+        audio.setVolume(mgr.getVolume());
+        if (!mgr.isAudioEnabled() || sel == null) {
+            stopAudio();
+            return;
+        }
+        File ffmpeg = new File("config/Poorcatgirl/bin/ffmpeg.exe");
+        File src = new File(sel.dir, "source.mp4");
+        if (!ffmpeg.isFile() || !src.isFile()) {
+            stopAudio();
+            return;
+        }
+        if (audio.isRunning() && !src.equals(audioSrc)) {
+            audio.stop();
+            audioSrc = null;
+        }
+        if (!audio.isRunning()) {
+            audioSrc = src;
+            audio.start(ffmpeg, src);
+        }
+        // 正在画说明壁纸就在屏幕上，声音跟着走。
+        audio.setPaused(paused);
+    }
+
+    private void stopAudio() {
+        if (audio.isRunning()) {
+            audio.stop();
+        }
+        audioSrc = null;
+    }
+
     private boolean shouldIdle() {
         if (paused) return true;
         Minecraft mc = Minecraft.getMinecraft();
@@ -110,10 +164,12 @@ public final class WallpaperPlayer {
 
     public synchronized boolean draw(ScaledResolution sr) {
         paused = false;
+        lastDraw = System.nanoTime();
         WallpaperManager mgr = WallpaperManager.get();
         if (error) {
             stopThread();
             releaseTextures();
+            stopAudio();
             return false;
         }
         if (!mgr.isEnabled()) {
@@ -125,6 +181,7 @@ public final class WallpaperPlayer {
             reset();
             return false;
         }
+        syncAudio(mgr, sel);
         if (info == null) {
             if (pending == null || !pending.id.equals(sel.id)) beginSwitch(sel);
         } else if (!info.id.equals(sel.id)) {
@@ -160,6 +217,8 @@ public final class WallpaperPlayer {
         }
         if (info == null || texCur == 0 || curW <= 0 || curH <= 0) return false;
         if (!mp4Live) {
+            // 纯 mp4 壁纸没有 JPEG 帧；mp4 解码失败时就没法播了。
+            if (info.frames <= 0) return false;
             int idx = (int) ((now - playStart) / 1_000_000_000.0 * info.fps);
             idx %= info.frames;
             if (idx < 0) idx = 0;
@@ -190,6 +249,8 @@ public final class WallpaperPlayer {
         error = false;
         mp4Failed = false;
         releaseTextures();
+        audio.stop();
+        audioSrc = null;
     }
 
     private void releaseTextures() {
@@ -296,7 +357,10 @@ public final class WallpaperPlayer {
                         queued = true;
                         break;
                     }
-                    Thread.sleep(10L);
+                    // 队列满说明客户端画得比解码慢。丢最旧的一帧，让视频的时间轴
+                    // 保持实时，否则会越拖越慢，和声音越差越远。
+                    FrameData old = queue.poll();
+                    if (old != null) releaseFrame(old);
                 }
                 if (!queued) freeBufs.offer(buf);
             }
@@ -315,6 +379,12 @@ public final class WallpaperPlayer {
     }
 
     private void decodeLoop(WallpaperInfo target) {
+        if (target.frames <= 0) {
+            // 只有 mp4、没有 JPEG 帧；mp4 又解不出来，就没得播了。
+            logger.error("Wallpaper has no JPEG frames to fall back to: " + target.id);
+            error = true;
+            return;
+        }
         int frames = Math.max(1, target.frames);
         long pos = -1L;
         while (running) {

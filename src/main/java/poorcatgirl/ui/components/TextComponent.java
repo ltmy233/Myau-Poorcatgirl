@@ -31,10 +31,12 @@ public class TextComponent implements Component {
 
 
     public void draw(AtomicInteger offset) {
-        GL11.glPushMatrix();
-        GL11.glScaled(0.5D, 0.5D, 0.5D);
-        Minecraft.getMinecraft().fontRendererObj.drawString(Lang.t(this.property.getName()).replace("-", " ") + ": " + ChatColors.formatColor(this.property.formatValue()), (float) ((this.module.category.getX() + 4) * 2), (float) ((this.module.category.getY() + this.offsetY + 5) * 2), -1, false);
-        GL11.glPopMatrix();
+        String text = Lang.t(this.property.getName()).replace("-", " ") + ": " + ChatColors.formatColor(this.property.formatValue());
+        float scale = poorcatgirl.ui.UiText.fit(Minecraft.getMinecraft().fontRendererObj, text,
+                poorcatgirl.ui.UiText.settingsScale(), this.module.category.getWidth() - 8.0F, 0.5F);
+        poorcatgirl.ui.UiText.drawInRow(Minecraft.getMinecraft().fontRendererObj, text,
+                this.module.category.getX() + 4,
+                this.module.category.getY() + this.offsetY, 12.0F, -1, false, scale);
     }
 
     public void setComponentStartAt(int newOffsetY) {

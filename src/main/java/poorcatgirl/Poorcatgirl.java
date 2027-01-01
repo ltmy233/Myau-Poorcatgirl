@@ -68,6 +68,8 @@ public class Poorcatgirl {
         moduleManager.modules.put(AntiObfuscate.class, new AntiObfuscate());
         moduleManager.modules.put(AntiVoid.class, new AntiVoid());
         moduleManager.modules.put(AutoClicker.class, new AutoClicker());
+        moduleManager.modules.put(RightClicker.class, new RightClicker());
+        moduleManager.modules.put(ImeFix.class, new ImeFix());
         moduleManager.modules.put(AutoAnduril.class, new AutoAnduril());
         moduleManager.modules.put(AutoHeal.class, new AutoHeal());
         moduleManager.modules.put(AutoTool.class, new AutoTool());
@@ -114,10 +116,10 @@ public class Poorcatgirl {
         moduleManager.modules.put(DamageTint.class, new DamageTint());
         moduleManager.modules.put(FallView.class, new FallView());
         moduleManager.modules.put(Freelook.class, new Freelook());
+        moduleManager.modules.put(FuriahVisuals.class, new FuriahVisuals());
         moduleManager.modules.put(Holdlook.class, new Holdlook());
         moduleManager.modules.put(ItemPhysics.class, new ItemPhysics());
         moduleManager.modules.put(MobESP.class, new MobESP());
-        moduleManager.modules.put(MotionBlur.class, new MotionBlur());
         moduleManager.modules.put(PotionHUD.class, new PotionHUD());
         moduleManager.modules.put(Saturation.class, new Saturation());
         moduleManager.modules.put(TNTTimer.class, new TNTTimer());
@@ -148,10 +150,17 @@ public class Poorcatgirl {
         moduleManager.modules.put(Velocity.class, new Velocity());
         moduleManager.modules.put(ViewClip.class, new ViewClip());
         moduleManager.modules.put(Wtap.class, new Wtap());
+        moduleManager.modules.put(Watermark.class, new Watermark());
         moduleManager.modules.put(Xray.class, new Xray());
         moduleManager.modules.put(HitParticleEffects.class, new HitParticleEffects());
         moduleManager.modules.put(TeamHealthDisplay.class, new TeamHealthDisplay());
+        moduleManager.modules.put(Keystrokes.class, new Keystrokes());
+        moduleManager.modules.put(ConfigManager.class, new ConfigManager());
+        moduleManager.modules.put(NeteaseMusic.class, new NeteaseMusic());
+        // 选了「使用系统代理」就得在第一次用到 ProxySelector 之前打开开关，晚了不生效。
+        poorcatgirl.music.Net.prepare();
         commandManager.commands.add(new BindCommand());
+        commandManager.commands.add(new BlockIdCommand());
         commandManager.commands.add(new ConfigCommand());
         commandManager.commands.add(new DenickCommand());
         commandManager.commands.add(new FriendCommand());
@@ -166,6 +175,10 @@ public class Poorcatgirl {
         commandManager.commands.add(new TargetCommand());
         commandManager.commands.add(new ToggleCommand());
         commandManager.commands.add(new VclipCommand());
+        commandManager.commands.add(new MusicCommand2());
+        EventManager.register(new poorcatgirl.music.MusicHook());
+        // 全局 CPS 统计：辅助功能界面用它，不依赖 Keystrokes 是否开启。
+        EventManager.register(new poorcatgirl.util.CpsTracker());
         for (Module module : moduleManager.modules.values()) {
             ArrayList<Property<?>> properties = new ArrayList<>();
             for (final Field field : module.getClass().getDeclaredFields()) {
@@ -196,11 +209,19 @@ public class Poorcatgirl {
         }
         Runtime.getRuntime().addShutdownHook(new Thread(config::save));
 
-        try (InputStreamReader reader = new InputStreamReader(Objects.requireNonNull(Poorcatgirl.class.getResourceAsStream("/version.json")), StandardCharsets.UTF_8)) {
+        // 版本号兜底值，和 gradle.properties 的 version 保持一致。
+        // 下面会尝试从 /version.json 覆盖；classloader 找不到时至少不会显示 dev。
+        version = "3.1";
+        try (InputStreamReader reader = new InputStreamReader(
+                Objects.requireNonNull(Poorcatgirl.class.getResourceAsStream("version.json")),
+                StandardCharsets.UTF_8)) {
             JsonObject modInfo = new JsonParser().parse(reader).getAsJsonObject();
-            version = modInfo.get("version").getAsString();
-        } catch (Exception e) {
-            version = "dev";
+            String loaded = modInfo.get("version").getAsString();
+            if (loaded != null && !loaded.isEmpty() && !"${version}".equals(loaded)) {
+                version = loaded;
+            }
+        } catch (Exception ignored) {
+            // 读不到就保留兜底值
         }
 
         AccountManager.init();

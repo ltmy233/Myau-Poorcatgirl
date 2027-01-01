@@ -53,10 +53,12 @@ public class SliderComponent implements Component {
                 4.0F, 2.0F,
                 ((HUD) Poorcatgirl.moduleManager.modules.get(HUD.class))
                         .getColor(System.currentTimeMillis(), offset.get()).getRGB());
-        GL11.glPushMatrix();
-        GL11.glScaled(0.5D, 0.5D, 0.5D);
-        Minecraft.getMinecraft().fontRendererObj.drawStringWithShadow(Lang.t(this.slider.getName()) + ": " + this.slider.getValueColorString(), (float) ((int) ((float) (this.parentModule.category.getX() + 4) * 2.0F)), (float) ((int) ((float) (this.parentModule.category.getY() + this.offsetY + 3) * 2.0F)), -1);
-        GL11.glPopMatrix();
+        String text = Lang.t(this.slider.getName()) + ": " + this.slider.getValueColorString();
+        float scale = poorcatgirl.ui.UiText.fit(Minecraft.getMinecraft().fontRendererObj, text,
+                poorcatgirl.ui.UiText.settingsScale(), this.parentModule.category.getWidth() - 8.0F, 0.5F);
+        poorcatgirl.ui.UiText.drawInRow(Minecraft.getMinecraft().fontRendererObj, text,
+                this.parentModule.category.getX() + 4,
+                this.parentModule.category.getY() + this.offsetY, 12.0F, -1, true, scale);
     }
 
     public void setComponentStartAt(int newOffsetY) {

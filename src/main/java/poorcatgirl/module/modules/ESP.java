@@ -21,12 +21,12 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.ScaledResolution;
 import net.minecraft.client.renderer.GlStateManager;
 import net.minecraft.client.shader.Framebuffer;
+import net.minecraft.entity.Entity;
 import net.minecraft.entity.player.EntityPlayer;
 
 import javax.vecmath.Vector4d;
 import java.awt.*;
 import java.util.List;
-import java.util.stream.Collectors;
 
 public class ESP extends Module {
     private static final Minecraft mc = Minecraft.getMinecraft();
@@ -35,6 +35,9 @@ public class ESP extends Module {
     private Framebuffer framebuffer = null;
     private boolean outline = true;
     private boolean glow = true;
+    /** visiblePlayers 的一帧缓存，避免两个渲染回调重复过滤。 */
+    private List<EntityPlayer> cachedPlayers;
+    private long cacheSeq;
     public final ModeProperty mode = new ModeProperty("mode", 6, new String[]{"NONE", "2D", "3D", "OUTLINE", "FAKECORNER", "FAKE2D", "ROUND2D"});
     public final ModeProperty color = new ModeProperty("color", 0, new String[]{"DEFAULT", "TEAMS", "HUD"});
     public final ModeProperty healthBar = new ModeProperty("health-bar", 0, new String[]{"NONE", "2D", "RAVEN"});
@@ -93,6 +96,32 @@ public class ESP extends Module {
         return this.outline;
     }
 
+    /**
+     * 取出这一帧需要画 ESP 的玩家。
+     * <p>
+     * 原来每个渲染回调都重新 stream 一遍 {@code getLoadedEntitiesSorted()}，
+     * 一次渲染里被调两次、加上排序本身，就是纯重复劳动。
+     * 这里按 {@code frameSeq} 缓存一帧的结果，两个回调共用。
+     */
+    private List<EntityPlayer> visiblePlayers() {
+        long seq = this.cacheSeq;
+        long now = System.nanoTime();
+        if (this.cachedPlayers != null && now - seq < 1_000_000L) {
+            return this.cachedPlayers;
+        }
+        List<Entity> loaded = TeamUtil.getLoadedEntitiesSorted();
+        List<EntityPlayer> out = new java.util.ArrayList<EntityPlayer>(loaded.size());
+        for (int i = 0; i < loaded.size(); i++) {
+            Entity e = loaded.get(i);
+            if (e instanceof EntityPlayer && this.shouldRenderPlayer((EntityPlayer) e)) {
+                out.add((EntityPlayer) e);
+            }
+        }
+        this.cachedPlayers = out;
+        this.cacheSeq = now;
+        return out;
+    }
+
     public boolean isGlowEnabled() {
         return this.glow;
     }
@@ -101,21 +130,31 @@ public class ESP extends Module {
     public void onResize(ResizeEvent event) {
         if (this.framebuffer != null) {
             this.framebuffer.deleteFramebuffer();
+            this.framebuffer = null;
         }
-        this.framebuffer = new Framebuffer(mc.displayWidth, mc.displayHeight, false);
+        // 与渲染路径一致：带深度缓冲，否则重渲染实体时深度测试会失效。
+        this.framebuffer = new Framebuffer(mc.displayWidth, mc.displayHeight, true);
     }
 
     @EventTarget(Priority.HIGH)
     public void onRender(Render2DEvent event) {
         if (this.isEnabled() && (this.mode.getValue() == 1 || this.mode.getValue() == 3 || this.mode.getValue() == 6 || this.healthBar.getValue() == 1)) {
-            List<EntityPlayer> renderedEntities = TeamUtil.getLoadedEntitiesSorted().stream().filter(entity -> entity instanceof EntityPlayer && this.shouldRenderPlayer((EntityPlayer) entity)).map(EntityPlayer.class::cast).collect(Collectors.toList());
+            List<EntityPlayer> renderedEntities = this.visiblePlayers();
             if (!renderedEntities.isEmpty()) {
                 if (this.mode.getValue() == 3) {
                     GlStateManager.pushMatrix();
                     GlStateManager.pushAttrib();
-                    if (this.framebuffer == null) {
-                        this.framebuffer = new Framebuffer(mc.displayWidth, mc.displayHeight, false);
+                    if (this.framebuffer == null
+                            || this.framebuffer.framebufferWidth != mc.displayWidth
+                            || this.framebuffer.framebufferHeight != mc.displayHeight) {
+                        if (this.framebuffer != null) {
+                            this.framebuffer.deleteFramebuffer();
+                        }
+                        this.framebuffer = new Framebuffer(mc.displayWidth, mc.displayHeight, true);
                     }
+                    // 带深度的 FBO 必须连深度一起清，否则上一帧的深度残留
+                    // 会让这一帧的实体被整片剔除，表现出来就是 ESP 闪烁 / 不显示。
+                    this.framebuffer.framebufferClear();
                     this.framebuffer.bindFramebuffer(false);
                     ((IAccessorEntityRenderer) mc.entityRenderer).callSetupCameraTransform(event.getPartialTicks(), 0);
                     boolean shadow = mc.gameSettings.entityShadows;
@@ -123,7 +162,8 @@ public class ESP extends Module {
                     this.outline = false;
                     this.glow = false;
                     this.glowShader.use();
-                    for (EntityPlayer player : renderedEntities) {
+                    for (int i = 0; i < renderedEntities.size(); i++) {
+                        EntityPlayer player = renderedEntities.get(i);
                         Color entityColor = this.getEntityColor(player);
                         this.glowShader.W(entityColor);
                         boolean invisible = player.isInvisible();
@@ -141,7 +181,6 @@ public class ESP extends Module {
                     this.outlineRenderer.use();
                     RenderUtil.drawFramebuffer(this.framebuffer);
                     this.outlineRenderer.stop();
-                    this.framebuffer.framebufferClear();
                     mc.getFramebuffer().bindFramebuffer(false);
                     GlStateManager.popAttrib();
                     GlStateManager.popMatrix();
@@ -201,7 +240,7 @@ public class ESP extends Module {
     public void onRender(Render3DEvent event) {
         if (this.isEnabled() && (this.mode.getValue() == 2 || this.mode.getValue() == 4 || this.mode.getValue() == 5 || this.healthBar.getValue() == 2)) {
             RenderUtil.enableRenderState();
-            for (EntityPlayer player : TeamUtil.getLoadedEntitiesSorted().stream().filter(entity -> entity instanceof EntityPlayer && this.shouldRenderPlayer((EntityPlayer) entity)).map(EntityPlayer.class::cast).collect(Collectors.toList())) {
+            for (EntityPlayer player : this.visiblePlayers()) {
                 if (player.ignoreFrustumCheck || RenderUtil.isInViewFrustum(player.getEntityBoundingBox(), 0.1F)) {
                     if (this.mode.getValue() == 2) {
                         Color color = this.getEntityColor(player);

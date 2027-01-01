@@ -5,8 +5,11 @@
     "description": "可怜猫娘喵喵喵",
     "version": "${version}",
     "mcversion": "1.8.9",
+    "logoFile": "logo.png",
     "authorList": [
-      "蓝喵喵"
+      "蓝喵喵",
+      "kaka",
+      "大肥鱼"
     ]
   }
 ]

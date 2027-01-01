@@ -3,7 +3,10 @@ package poorcatgirl.module;
 import com.google.gson.JsonObject;
 import poorcatgirl.Poorcatgirl;
 import poorcatgirl.module.modules.HUD;
+import poorcatgirl.property.Property;
 import poorcatgirl.util.KeyBindUtil;
+
+import java.util.ArrayList;
 
 public abstract class Module {
     protected final String name;
@@ -116,6 +119,33 @@ public abstract class Module {
     }
 
     public void onDisabled() {
+    }
+
+    /**
+     * 恢复这个模块的默认状态：开关、隐藏、所有设置项。
+     * 键位保持不动，避免把 ClickGui 的打开键一起清掉。
+     */
+    public void resetToDefaults() {
+        if (this.enabled) {
+            this.enabled = false;
+            this.onDisabled();
+        }
+        this.hidden = this.defaultHidden;
+        if (Poorcatgirl.propertyManager != null) {
+            ArrayList<Property<?>> list = Poorcatgirl.propertyManager.properties.get(this.getClass());
+            if (list != null) {
+                for (Property<?> property : list) {
+                    try {
+                        property.setValue(property.getDefaultValue());
+                    } catch (Exception ignored) {
+                    }
+                }
+            }
+        }
+        if (this.defaultEnabled) {
+            this.enabled = true;
+            this.onEnabled();
+        }
     }
 
     public void verifyValue(String string) {

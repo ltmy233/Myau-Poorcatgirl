@@ -10,9 +10,12 @@ import poorcatgirl.module.modules.*;
 import poorcatgirl.ui.components.BindComponent;
 import poorcatgirl.ui.components.CategoryComponent;
 import poorcatgirl.ui.components.KeyPropertyComponent;
+import poorcatgirl.ui.components.ModuleComponent;
+import poorcatgirl.ui.components.SearchBar;
 import net.minecraft.client.gui.GuiScreen;
 import org.lwjgl.input.Keyboard;
 import org.lwjgl.input.Mouse;
+import org.lwjgl.opengl.GL11;
 
 import java.awt.*;
 import java.io.File;
@@ -28,8 +31,11 @@ public class ClickGui extends GuiScreen {
     private static final long OPEN_STAGGER_MS = 14L;
     private static final long CLOSE_ANIMATION_MS = 190L;
     private static final long CLOSE_STAGGER_MS = 8L;
+    /** 顶部搜索框占用的竖直空间，分类面板整体下移这么多。 */
+    private static final int SEARCH_RESERVE = 28;
     private final File configFile = new File("./config/Poorcatgirl/", "clickgui.txt");
     private final ArrayList<CategoryComponent> categoryList;
+    private final SearchBar searchBar = new SearchBar();
     private long openAnimationStart = System.nanoTime();
     private boolean closing = false;
     private long closeAnimationStart = 0L;
@@ -42,6 +48,7 @@ public class ClickGui extends GuiScreen {
         List<Module> combatModules = new ArrayList<>();
         combatModules.add(Poorcatgirl.moduleManager.getModule(AimAssist.class));
         combatModules.add(Poorcatgirl.moduleManager.getModule(AutoClicker.class));
+        combatModules.add(Poorcatgirl.moduleManager.getModule(RightClicker.class));
         combatModules.add(Poorcatgirl.moduleManager.getModule(KillAura.class));
         combatModules.add(Poorcatgirl.moduleManager.getModule(Wtap.class));
         combatModules.add(Poorcatgirl.moduleManager.getModule(Velocity.class));
@@ -108,10 +115,10 @@ public class ClickGui extends GuiScreen {
         renderModules.add(Poorcatgirl.moduleManager.getModule(Holdlook.class));
         renderModules.add(Poorcatgirl.moduleManager.getModule(ItemPhysics.class));
         renderModules.add(Poorcatgirl.moduleManager.getModule(MobESP.class));
-        renderModules.add(Poorcatgirl.moduleManager.getModule(MotionBlur.class));
         renderModules.add(Poorcatgirl.moduleManager.getModule(PotionHUD.class));
         renderModules.add(Poorcatgirl.moduleManager.getModule(Saturation.class));
         renderModules.add(Poorcatgirl.moduleManager.getModule(TNTTimer.class));
+        renderModules.add(Poorcatgirl.moduleManager.getModule(Watermark.class));
 
         List<Module> playerModules = new ArrayList<>();
         playerModules.add(Poorcatgirl.moduleManager.getModule(AutoHeal.class));
@@ -139,6 +146,10 @@ public class ClickGui extends GuiScreen {
         miscModules.add(Poorcatgirl.moduleManager.getModule(AntiObfuscate.class));
         miscModules.add(Poorcatgirl.moduleManager.getModule(AutoAnduril.class));
         miscModules.add(Poorcatgirl.moduleManager.getModule(InventoryClicker.class));
+        miscModules.add(Poorcatgirl.moduleManager.getModule(Keystrokes.class));
+        miscModules.add(Poorcatgirl.moduleManager.getModule(ImeFix.class));
+        miscModules.add(Poorcatgirl.moduleManager.getModule(ConfigManager.class));
+        miscModules.add(Poorcatgirl.moduleManager.getModule(NeteaseMusic.class));
 
         Comparator<Module> comparator = Comparator.comparing(m -> m.getName().toLowerCase());
         combatModules.sort(comparator);
@@ -155,13 +166,22 @@ public class ClickGui extends GuiScreen {
         registered.addAll(miscModules);
 
         for (Module module : Poorcatgirl.moduleManager.modules.values()) {
+            if (module instanceof FuriahVisuals) {
+                // FuriahVisuals 只从搜索框右端按钮进入，不在分类列表里重复显示。
+                continue;
+            }
             if (!registered.contains(module)) {
-                throw new RuntimeException(module.getClass().getName() + " is unregistered to click gui.");
+                // 以前这里直接抛异常，漏登记一个模块就整个 ClickGui 打不开。
+                // 改成兜底塞进 Misc 分类，只在日志里告警，界面照常能开。
+                System.err.println("[Poorcatgirl] " + module.getClass().getName()
+                        + " 未登记到 ClickGui 分类，已临时放入 Misc。");
+                miscModules.add(module);
             }
         }
+        miscModules.sort(comparator);
 
         this.categoryList = new ArrayList<>();
-        int topOffset = 5;
+        int topOffset = 5 + SEARCH_RESERVE;
 
         CategoryComponent combat = new CategoryComponent("Combat", combatModules);
         combat.setY(topOffset);
@@ -187,11 +207,63 @@ public class ClickGui extends GuiScreen {
         misc.setY(topOffset);
         categoryList.add(misc);
 
+        this.searchBar.setSource(this.collectModules(), this.collectCategories());
+        this.searchBar.setOnLocate(this::revealModule);
+        this.searchBar.setOnOpenMenu(this::openFuriahVisuals);
+
         loadPositions();
+    }
+
+    private List<Module> collectModules() {
+        List<Module> all = new ArrayList<>();
+        for (CategoryComponent category : this.categoryList) {
+            for (Component component : category.getModules()) {
+                if (component instanceof ModuleComponent) {
+                    all.add(((ModuleComponent) component).mod);
+                }
+            }
+        }
+        return all;
+    }
+
+    private Map<Module, String> collectCategories() {
+        Map<Module, String> map = new HashMap<>();
+        for (CategoryComponent category : this.categoryList) {
+            for (Component component : category.getModules()) {
+                if (component instanceof ModuleComponent) {
+                    map.put(((ModuleComponent) component).mod, category.getName());
+                }
+            }
+        }
+        return map;
+    }
+
+    /** 搜索框右键定位：打开对应分类、滚到该模块并展开设置。 */
+    private void revealModule(Module module) {
+        for (CategoryComponent category : this.categoryList) {
+            for (Component component : category.getModules()) {
+                if (component instanceof ModuleComponent && ((ModuleComponent) component).mod == module) {
+                    category.setOpened(true);
+                    category.revealModule(module);
+                    return;
+                }
+            }
+        }
     }
 
     public static ClickGui getInstance() {
         return instance;
+    }
+
+    /** 搜索框右端按钮：打开 FuriahVisuals 界面。若模块未启用则先启用它。 */
+    private void openFuriahVisuals() {
+        this.searchBar.blur();
+        Module fv = Poorcatgirl.moduleManager == null ? null
+                : Poorcatgirl.moduleManager.getModule(FuriahVisuals.class);
+        if (fv != null && !fv.isEnabled()) {
+            fv.setEnabled(true);
+        }
+        FuriahVisuals.openMenuNow();
     }
 
     public void initGui() {
@@ -201,6 +273,7 @@ public class ClickGui extends GuiScreen {
         this.closeAnimationStart = 0L;
         this.closeScreenRequested = false;
         this.guiKeyAwaitingRelease = true;
+        this.searchBar.blur();
         poorcatgirl.util.FrostedGlass.invalidateGuiBackdrop();
         Lang.load();
     }
@@ -281,18 +354,26 @@ public class ClickGui extends GuiScreen {
                 ? (int) (100.0F * (1.0F - easeOutCubic(overlayT)))
                 : (int) (100.0F * easeOutCubic(overlayT));
         poorcatgirl.util.FrostedGlass.setGuiBackdropDim(overlayAlpha / 255.0F);
-        if (this.hasExpandedCategory()) {
+        // 搜索框是常驻的毛玻璃胶囊，所以只要界面还在就必须备好底图。
+        if (!this.closing) {
             poorcatgirl.util.FrostedGlass.captureScreen();
         }
         drawRect(0, 0, this.width, this.height, new Color(0, 0, 0, overlayAlpha).getRGB());
 
-        mc.fontRendererObj.drawStringWithShadow("Poorcatgirl " + Poorcatgirl.version, 4, this.height - 3 - mc.fontRendererObj.FONT_HEIGHT * 2, new Color(60, 162, 253).getRGB());
-        mc.fontRendererObj.drawStringWithShadow("作者: 蓝喵喵 (ltmy_233)", 4, this.height - 3 - mc.fontRendererObj.FONT_HEIGHT, new Color(60, 162, 253).getRGB());
+        float footerScale = poorcatgirl.ui.UiText.moduleScale();
+        int footerHeight = Math.round(mc.fontRendererObj.FONT_HEIGHT * footerScale);
+        poorcatgirl.ui.UiText.draw(mc.fontRendererObj, "Poorcatgirl " + Poorcatgirl.version, 4.0F,
+                (float) (this.height - 3 - footerHeight * 2), new Color(60, 162, 253).getRGB(), true, footerScale);
+        poorcatgirl.ui.UiText.draw(mc.fontRendererObj, "作者: 蓝喵喵 (ltmy_233), kaka, 大肥鱼", 4.0F,
+                (float) (this.height - 3 - footerHeight), new Color(60, 162, 253).getRGB(), true, footerScale);
 
+        // ClickGui 使用固定的像素布局，不跟随 Minecraft 的 GUI Scale。
+        // 这里只放大文字，面板尺寸与点击区域保持原样。
         boolean animating = opening() || this.closing;
         double animElapsed = this.closing ? closeElapsed : elapsed;
         double animMs = this.closing ? CLOSE_ANIMATION_MS : OPEN_ANIMATION_MS;
         double stagger = this.closing ? CLOSE_STAGGER_MS : OPEN_STAGGER_MS;
+
         for (int i = 0; i < categoryList.size(); i++) {
             CategoryComponent category = categoryList.get(i);
             double delay = i * stagger;
@@ -322,14 +403,20 @@ public class ClickGui extends GuiScreen {
             if (notches == 0) {
                 notches = wheel > 0 ? 1 : -1;
             }
-            for (CategoryComponent category : categoryList) {
-                category.onScroll(x, y, notches);
+            if (!this.searchBar.mouseScrolled(x, y, notches)) {
+                for (CategoryComponent category : categoryList) {
+                    category.onScroll(x, y, notches);
+                }
             }
         }
 
         if (this.closeFinished() && !this.closeScreenRequested) {
             this.closeScreenRequested = true;
             this.mc.displayGuiScreen(null);
+        }
+
+        if (!this.closing) {
+            this.searchBar.draw(this.fontRendererObj, x, y);
         }
     }
 
@@ -344,6 +431,9 @@ public class ClickGui extends GuiScreen {
 
     public void mouseClicked(int x, int y, int mouseButton) {
         if (opening() || this.closing) {
+            return;
+        }
+        if (this.searchBar.mouseClicked(x, y, mouseButton)) {
             return;
         }
         Iterator<CategoryComponent> btnCat = categoryList.iterator();
@@ -429,6 +519,12 @@ public class ClickGui extends GuiScreen {
         if (key != 1 && opening()) {
             return;
         }
+        if (key == 1 && this.searchBar.handleEscape()) {
+            return;
+        }
+        if (this.searchBar.keyTyped(typedChar, key)) {
+            return;
+        }
         if (key == 1) {
             if (BindComponent.consumeEscape(typedChar, key)) {
                 return;
@@ -469,6 +565,7 @@ public class ClickGui extends GuiScreen {
 
     private void savePositions() {
         JsonObject json = new JsonObject();
+        json.addProperty("version", 2);
         for (CategoryComponent cat : categoryList) {
             JsonObject pos = new JsonObject();
             pos.addProperty("x", cat.getX());
@@ -487,11 +584,14 @@ public class ClickGui extends GuiScreen {
         if (!configFile.exists()) return;
         try (FileReader reader = new FileReader(configFile)) {
             JsonObject json = new JsonParser().parse(reader).getAsJsonObject();
+            // v1 的配置没有给搜索框留位置，整体下移一次。
+            boolean legacy = !json.has("version") || json.get("version").getAsInt() < 2;
             for (CategoryComponent cat : categoryList) {
                 if (json.has(cat.getName())) {
                     JsonObject pos = json.getAsJsonObject(cat.getName());
                     cat.setX(pos.get("x").getAsInt());
-                    cat.setY(pos.get("y").getAsInt());
+                    int savedY = pos.get("y").getAsInt();
+                    cat.setY(legacy ? savedY + SEARCH_RESERVE : savedY);
                     cat.setOpened(pos.get("open").getAsBoolean());
                 }
             }

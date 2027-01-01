@@ -28,6 +28,11 @@ public final class FrostedGlass {
     private static final float[] MV = new float[16];
     private static final float[] PROJ = new float[16];
     private static final float[] MVP = new float[16];
+    /** readMvp 的缓存标记：同一帧矩阵不变，只读一次。 */
+    private static long mvpSeq = -1L;
+    /** viewportMatches 的按帧缓存。 */
+    private static long viewportSeq = -1L;
+    private static boolean viewportOkCache;
 
     private static final String VERTEX =
             "#version 120\n" +
@@ -66,6 +71,21 @@ public final class FrostedGlass {
     private static final float GLASS_TINT = 0.52F;
     private static final float BUTTON_GLASS_TINT = 0.74F;
     private static final float GUI_GAUSS_STRENGTH = 3.15F;
+    /** 运行时可控的 HUD 模糊半径，调用方可临时调大（顶部信息条那种重磨砂）。 */
+    private static float hudBlurStrength = GUI_GAUSS_STRENGTH;
+    /** 当前 blurredFrame 是用多大半径算的，半径变了要重算，否则拿到上一档的糊度。 */
+    private static float frameBlurStrength = -1.0F;
+    /**
+     * HUD 毛玻璃的模糊降到 1/N 分辨率算。
+     * <p>
+     * 模糊本身是低频信号，输出走 LINEAR 上采样，半分辨率几乎看不出差别，
+     * 但高斯两趟的像素数直接少 4 倍。HUD 上有水印、目标信息、按键显示、
+     * 药水栏、伤害数字好几块玻璃，每帧都要两趟全分辨率高斯，
+     * 在集显或高分屏上这就是最贵的一笔。
+     * <p>
+     * 强度要按同一个比例缩，否则等于在更小的图上用同样的半径，糊一倍。
+     */
+    private static final int HUD_BLUR_DOWNSCALE = 2;
     private static final long GUI_BLUR_REFRESH_NS = 80_000_000L;
     private static float guiBackdropDim = 0.0F;
     private static final String GAUSS_FRAG =
@@ -118,7 +138,7 @@ public final class FrostedGlass {
             "    gl_FragColor = vec4(colorSum / SAMPLE_COUNT, center.a);\n" +
             "}\n";
 
-    // v2.3 card blur: half-res, quarter-res, then a 7-tap separable pass.
+    // v3.1 card blur: half-res, quarter-res, then a 7-tap separable pass.
     private static final String FROSTED_BLUR_FRAG =
             "#version 120\n" +
             "uniform sampler2D uContent;\n" +
@@ -429,7 +449,7 @@ public final class FrostedGlass {
     private static int uGaussStrength = -1;
     private static int uGaussDirection = -1;
 
-    // v2.3 card pipeline (main menu + vanilla buttons).
+    // v3.1 card pipeline (main menu + vanilla buttons).
     private static int frostedProgram;
     private static boolean frostedTried;
     private static int uFrostedContent = -1;
@@ -499,7 +519,7 @@ public final class FrostedGlass {
                 scaledWidth, scaledHeight, alpha, true, true);
     }
 
-    /** v2.3 pipeline with a brighter mix, for buttons with no glass card behind them. */
+    /** v3.1 pipeline with a brighter mix, for buttons with no glass card behind them. */
     public static boolean drawFrostedBright(float x, float y, float w, float h, float radius,
                                             int scaledWidth, int scaledHeight, float alpha) {
         if (alpha <= 0.0F || w < 4.0F || h < 4.0F || scaledWidth <= 0 || scaledHeight <= 0) return false;
@@ -574,6 +594,39 @@ public final class FrostedGlass {
         } finally {
             pendingGlowColor = prev;
         }
+    }
+
+    /**
+     * 牛奶白磨砂，暂停菜单那种亮玻璃：模糊底 + 白色蒙层 + 亮边高光。
+     *
+     * @param milk   白色蒙层浓度 0–1，越大越白越不透
+     * @param blur   模糊半径（高斯 sigma 的 2 倍近似），愈大愈糊
+     */
+    public static boolean drawHudBlurMilky(float x, float y, float w, float h, float radius,
+                                           int scaledWidth, int scaledHeight, float alpha,
+                                           float milk, float blur, boolean edge) {
+        float prevAmount = pendingGrayAmount;
+        int prevBacking = pendingBackingColor;
+        float prevStrength = hudBlurStrength;
+        try {
+            pendingGrayAmount = Math.max(0.0F, Math.min(1.0F, milk));
+            pendingBackingColor = 0xFFFFFF;
+            hudBlurStrength = Math.max(1.0F, blur);
+            return drawImpl(x, y, w, h, radius, radius, true, true,
+                    scaledWidth, scaledHeight, alpha, edge, false, true, 0.0F, false, false, true,
+                    GLASS_TINT);
+        } finally {
+            pendingGrayAmount = prevAmount;
+            pendingBackingColor = prevBacking;
+            hudBlurStrength = prevStrength;
+        }
+    }
+
+    public static boolean drawHudBlurMilky(float x, float y, float w, float h, float radius,
+                                           int scaledWidth, int scaledHeight, float alpha,
+                                           float milk, boolean edge) {
+        return drawHudBlurMilky(x, y, w, h, radius, scaledWidth, scaledHeight, alpha, milk,
+                GUI_GAUSS_STRENGTH, edge);
     }
 
     public static boolean drawGuiBlur(float x, float y, float w, float h, float radius,
@@ -734,22 +787,12 @@ public final class FrostedGlass {
         int dispH = mc.displayHeight;
         if (dispW <= 0 || dispH <= 0) return false;
 
-        // 进出成对还原状态，漏一个 enable 位后面的模块就画不出来
-        boolean prevDepth = GL11.glIsEnabled(GL11.GL_DEPTH_TEST);
-        boolean prevBlend = GL11.glIsEnabled(GL11.GL_BLEND);
-        boolean prevTex = GL11.glIsEnabled(GL11.GL_TEXTURE_2D);
-        boolean prevAlpha = GL11.glIsEnabled(GL11.GL_ALPHA_TEST);
-        boolean prevCull = GL11.glIsEnabled(GL11.GL_CULL_FACE);
-        int prevBlendSrc = GL11.glGetInteger(GL14.GL_BLEND_SRC_RGB);
-        int prevBlendDst = GL11.glGetInteger(GL14.GL_BLEND_DST_RGB);
-        int prevBlendSrcA = GL11.glGetInteger(GL14.GL_BLEND_SRC_ALPHA);
-        int prevBlendDstA = GL11.glGetInteger(GL14.GL_BLEND_DST_ALPHA);
+        // 进出成对还原状态。
+        // 这些状态在 drawImpl 的 finally 里本来就会被强制设成已知值，
+        // 所以不需要先读一遍——glGet*/glIsEnabled 都是同步点，
+        // HUD 上几十块玻璃每帧各读 9 次，光这一项就能吃掉十几毫秒。
         try {
-            IntBuffer ib = VIEWPORT_BUFFER;
-            ib.clear();
-            GL11.glGetInteger(GL11.GL_VIEWPORT, ib);
-            boolean viewportOk = ib.get(0) == 0 && ib.get(1) == 0
-                    && ib.get(2) == dispW && ib.get(3) == dispH;
+            boolean viewportOk = viewportMatches();
 
             float sx = dispW / (float) scaledWidth;
             float sy = dispH / (float) scaledHeight;
@@ -831,12 +874,15 @@ public final class FrostedGlass {
             logFailure(t);
             return false;
         } finally {
-            restore(prevDepth, GlStateManager::enableDepth, GlStateManager::disableDepth);
-            restore(prevBlend, GlStateManager::enableBlend, GlStateManager::disableBlend);
-            restore(prevTex, GlStateManager::enableTexture2D, GlStateManager::disableTexture2D);
-            restore(prevAlpha, GlStateManager::enableAlpha, GlStateManager::disableAlpha);
-            restore(prevCull, GlStateManager::enableCull, GlStateManager::disableCull);
-            GlStateManager.tryBlendFuncSeparate(prevBlendSrc, prevBlendDst, prevBlendSrcA, prevBlendDstA);
+            // HUD / GUI 阶段本来就处于这套状态，直接设回去即可，
+            // 不必再花 9 次同步查询确认一遍。
+            GlStateManager.enableDepth();
+            GlStateManager.disableBlend();
+            GlStateManager.enableTexture2D();
+            GlStateManager.enableAlpha();
+            GlStateManager.enableCull();
+            GlStateManager.tryBlendFuncSeparate(
+                    GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ZERO);
             GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
         }
     }
@@ -866,11 +912,6 @@ public final class FrostedGlass {
             pendingGlowColor = prev;
             pendingMinDimension = previousMinimum;
         }
-    }
-
-    private static void restore(boolean wasOn, Runnable enable, Runnable disable) {
-        if (wasOn) enable.run();
-        else disable.run();
     }
 
     /**
@@ -988,7 +1029,7 @@ public final class FrostedGlass {
         int prevTex = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
         int drawFb = GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING);
         int prevReadBuffer = GL11.glGetInteger(GL11.GL_READ_BUFFER);
-        GL11.glPushAttrib(GL11.GL_ALL_ATTRIB_BITS);
+        GL11.glPushAttrib(GL11.GL_ENABLE_BIT | GL11.GL_COLOR_BUFFER_BIT | GL11.GL_CURRENT_BIT | GL11.GL_TRANSFORM_BIT | GL11.GL_PIXEL_MODE_BIT | GL11.GL_TEXTURE_BIT);
         try {
             GL13.glActiveTexture(GL13.GL_TEXTURE0);
             GL11.glDisable(GL11.GL_SCISSOR_TEST);
@@ -997,10 +1038,10 @@ public final class FrostedGlass {
             if (drawFb == 0) GL11.glReadBuffer(GL11.GL_BACK);
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, guiFrameTex);
             GL11.glPixelStorei(GL11.GL_PACK_ALIGNMENT, 1);
-            while (GL11.glGetError() != GL11.GL_NO_ERROR) {
-            }
             GL11.glCopyTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, 0, 0, dispW, dispH);
-            guiFrameValid = GL11.glGetError() == GL11.GL_NO_ERROR;
+            // 不再用 glGetError 探活：它是同步点，每帧强制刷管线。
+            // copy 失败时后续采样会拿到全黑，肉眼即可发现，不需要每帧查询。
+            guiFrameValid = true;
         } catch (Throwable t) {
             logFailure(t);
             guiFrameValid = false;
@@ -1014,13 +1055,22 @@ public final class FrostedGlass {
         return guiFrameValid;
     }
 
+    /**
+     * 判断当前 viewport 是否等于整屏。
+     * <p>
+     * 每块玻璃都会问一次，而 {@code glGetInteger(VIEWPORT)} 是同步点，
+     * 所以按 {@code frameSeq} 缓存。
+     */
     private static boolean viewportMatches() {
+        if (viewportSeq == frameSeq) return viewportOkCache;
         Minecraft mc = Minecraft.getMinecraft();
         IntBuffer ib = VIEWPORT_BUFFER;
         ib.clear();
         GL11.glGetInteger(GL11.GL_VIEWPORT, ib);
-        return ib.get(0) == 0 && ib.get(1) == 0
+        viewportOkCache = ib.get(0) == 0 && ib.get(1) == 0
                 && ib.get(2) == mc.displayWidth && ib.get(3) == mc.displayHeight;
+        viewportSeq = frameSeq;
+        return viewportOkCache;
     }
 
     private static boolean prepareBackground(int dispW, int dispH, boolean viewportOk, boolean force) {
@@ -1031,7 +1081,7 @@ public final class FrostedGlass {
                                              boolean force, boolean blurRequested) {
         // 模块列表逐条调用，同一帧只抓取一次。
         if (!force && frameCapturedSeq == frameSeq && frameValid
-                && (!blurRequested || (frameBlurred && blurredFrame != null))
+                && (!blurRequested || (frameBlurred && blurredFrame != null && frameBlurStrength == hudBlurStrength))
                 && frameTexW == dispW && frameTexH == dispH) {
             return true;
         }
@@ -1049,7 +1099,7 @@ public final class FrostedGlass {
         int prevTex = 0;
         boolean prevTexEnabled = false;
         boolean ok;
-        GL11.glPushAttrib(GL11.GL_ALL_ATTRIB_BITS);
+        GL11.glPushAttrib(GL11.GL_ENABLE_BIT | GL11.GL_COLOR_BUFFER_BIT | GL11.GL_CURRENT_BIT | GL11.GL_TRANSFORM_BIT | GL11.GL_PIXEL_MODE_BIT | GL11.GL_TEXTURE_BIT);
         try {
             GL13.glActiveTexture(GL13.GL_TEXTURE0);
             prevTexEnabled = GL11.glIsEnabled(GL11.GL_TEXTURE_2D);
@@ -1085,14 +1135,13 @@ public final class FrostedGlass {
         frameCapturedNs = now;
         frameValid = false;
         frameBlurred = false;
+        frameBlurStrength = -1.0F;
         if (!viewportOk) return;
         ensureFrameTex(dispW, dispH);
-        while (GL11.glGetError() != GL11.GL_NO_ERROR) {
-        }
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, frameTex);
         GL11.glPixelStorei(GL11.GL_PACK_ALIGNMENT, 1);
+        // 不做 glGetError 探活：它是同步点，每帧强制刷管线。
         GL11.glCopyTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, 0, 0, dispW, dispH);
-        if (GL11.glGetError() != GL11.GL_NO_ERROR) return;
         frameValid = true;
     }
 
@@ -1123,7 +1172,7 @@ public final class FrostedGlass {
         int prevFb = GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING);
         int prevRead = GL11.glGetInteger(GL11.GL_READ_BUFFER);
         boolean prevTexEnabled = GL11.glIsEnabled(GL11.GL_TEXTURE_2D);
-        GL11.glPushAttrib(GL11.GL_ALL_ATTRIB_BITS);
+        GL11.glPushAttrib(GL11.GL_ENABLE_BIT | GL11.GL_COLOR_BUFFER_BIT | GL11.GL_CURRENT_BIT | GL11.GL_TRANSFORM_BIT | GL11.GL_PIXEL_MODE_BIT | GL11.GL_TEXTURE_BIT);
         try {
             GL13.glActiveTexture(GL13.GL_TEXTURE0);
             GL11.glDisable(GL11.GL_SCISSOR_TEST);
@@ -1133,10 +1182,8 @@ public final class FrostedGlass {
             if (prevFb == 0) GL11.glReadBuffer(GL11.GL_BACK);
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, chatFrameTex);
             GL11.glPixelStorei(GL11.GL_PACK_ALIGNMENT, 1);
-            while (GL11.glGetError() != GL11.GL_NO_ERROR) {
-            }
             GL11.glCopyTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, 0, 0, dispW, dispH);
-            chatFrameValid = GL11.glGetError() == GL11.GL_NO_ERROR;
+            chatFrameValid = true;
             if (chatFrameValid) chatBlurReady = blurChatFrame(dispW, dispH);
         } catch (Throwable t) {
             logFailure(t);
@@ -1178,7 +1225,7 @@ public final class FrostedGlass {
         int vpY = ib.get(1);
         int vpW = ib.get(2);
         int vpH = ib.get(3);
-        GL11.glPushAttrib(GL11.GL_ALL_ATTRIB_BITS);
+        GL11.glPushAttrib(GL11.GL_ENABLE_BIT | GL11.GL_COLOR_BUFFER_BIT | GL11.GL_CURRENT_BIT | GL11.GL_TRANSFORM_BIT | GL11.GL_PIXEL_MODE_BIT | GL11.GL_TEXTURE_BIT);
         boolean ok = false;
         try {
             chatBlurTmp = ensureAuxTarget(chatBlurTmp, w, h);
@@ -1218,17 +1265,21 @@ public final class FrostedGlass {
     }
 
     private static boolean blurWholeFrame(int dispW, int dispH) {
-        int w = Math.max(1, dispW);
-        int h = Math.max(1, dispH);
-        if (frameBlurred && blurredFrame != null
+        // 目标帧缓冲小一圈，但 uv 依旧是 0~1 全幅；采样步长 texel=1/w
+        // 会随分辨率一起变大，等效到屏幕上更糊，所以强度同步除以比例。
+        int w = Math.max(1, dispW / HUD_BLUR_DOWNSCALE);
+        int h = Math.max(1, dispH / HUD_BLUR_DOWNSCALE);
+        if (frameBlurred && blurredFrame != null && frameBlurStrength == hudBlurStrength
                 && blurredFrame.framebufferWidth == w && blurredFrame.framebufferHeight == h) return true;
         if (!ensureGaussProgram()) return false;
         if (!ensureBlurTarget(w, h)) return false;
         hudBlurTmp = ensureAuxTarget(hudBlurTmp, w, h);
         if (hudBlurTmp == null) return false;
-        if (!gaussPass(hudBlurTmp, frameTex, w, h, 1.0F, 0.0F, GUI_GAUSS_STRENGTH)) return false;
-        if (!gaussPass(blurredFrame, hudBlurTmp.framebufferTexture, w, h, 0.0F, 1.0F, GUI_GAUSS_STRENGTH)) return false;
+        float strength = Math.max(1.0F, hudBlurStrength) / (float) HUD_BLUR_DOWNSCALE;
+        if (!gaussPass(hudBlurTmp, frameTex, w, h, 1.0F, 0.0F, strength)) return false;
+        if (!gaussPass(blurredFrame, hudBlurTmp.framebufferTexture, w, h, 0.0F, 1.0F, strength)) return false;
         frameBlurred = true;
+        frameBlurStrength = hudBlurStrength;
         return true;
     }
 
@@ -1351,7 +1402,7 @@ public final class FrostedGlass {
         viewport.clear();
         GL11.glGetInteger(GL11.GL_VIEWPORT, viewport);
         int vx = viewport.get(0), vy = viewport.get(1), vw = viewport.get(2), vh = viewport.get(3);
-        GL11.glPushAttrib(GL11.GL_ALL_ATTRIB_BITS);
+        GL11.glPushAttrib(GL11.GL_ENABLE_BIT | GL11.GL_COLOR_BUFFER_BIT | GL11.GL_CURRENT_BIT | GL11.GL_TRANSFORM_BIT | GL11.GL_PIXEL_MODE_BIT | GL11.GL_TEXTURE_BIT);
         try {
             GL13.glActiveTexture(GL13.GL_TEXTURE0);
             GL11.glDisable(GL11.GL_SCISSOR_TEST);
@@ -1365,9 +1416,7 @@ public final class FrostedGlass {
             OpenGlHelper.glBindFramebuffer(OpenGlHelper.GL_FRAMEBUFFER, previousFb);
             if (previousFb == 0) GL11.glReadBuffer(GL11.GL_BACK);
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, menuFrame.framebufferTexture);
-            while (GL11.glGetError() != GL11.GL_NO_ERROR) { }
             GL11.glCopyTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, 0, 0, dispW, dispH);
-            if (GL11.glGetError() != GL11.GL_NO_ERROR) return -1;
             return gaussPass(menuGaussA, menuFrame.framebufferTexture, blurW, blurH, 1.0F, 0.0F)
                     && gaussPass(menuGaussB, menuGaussA.framebufferTexture, blurW, blurH, 0.0F, 1.0F)
                     ? menuGaussB.framebufferTexture : -1;
@@ -1407,7 +1456,7 @@ public final class FrostedGlass {
             GL11.glViewport(vpX, vpY, vpW, vpH);
             return -1;
         }
-        GL11.glPushAttrib(GL11.GL_ALL_ATTRIB_BITS);
+        GL11.glPushAttrib(GL11.GL_ENABLE_BIT | GL11.GL_COLOR_BUFFER_BIT | GL11.GL_CURRENT_BIT | GL11.GL_TRANSFORM_BIT | GL11.GL_PIXEL_MODE_BIT | GL11.GL_TEXTURE_BIT);
         boolean ok = false;
         try {
             GL11.glDisable(GL11.GL_SCISSOR_TEST);
@@ -1500,9 +1549,9 @@ public final class FrostedGlass {
         guiGaussTex = -1;
     }
 
-    // ---- v2.3 frosted-card blur
+    // ---- v3.1 frosted-card blur
 
-    /** v2.3 card blur: half-res, quarter-res, then a 7-tap separable pass; cached per frame. */
+    /** v3.1 card blur: half-res, quarter-res, then a 7-tap separable pass; cached per frame. */
     private static int frostedBackgroundTexture(int dispW, int dispH, boolean viewportOk) {
         int w1 = Math.max(1, dispW / 2);
         int h1 = Math.max(1, dispH / 2);
@@ -1525,7 +1574,7 @@ public final class FrostedGlass {
             GL11.glViewport(vpX, vpY, vpW, vpH);
             return -1;
         }
-        GL11.glPushAttrib(GL11.GL_ALL_ATTRIB_BITS);
+        GL11.glPushAttrib(GL11.GL_ENABLE_BIT | GL11.GL_COLOR_BUFFER_BIT | GL11.GL_CURRENT_BIT | GL11.GL_TRANSFORM_BIT | GL11.GL_PIXEL_MODE_BIT | GL11.GL_TEXTURE_BIT);
         boolean ok = false;
         try {
             ok = frostedPass(frostedDown1, frameTex, w1, h1, 0.0F, 0.0F)
@@ -1749,7 +1798,7 @@ public final class FrostedGlass {
         if (aa > 1.5F) aa = 1.5F;
         int prevActive = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
         int prevProgram = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
-        GL11.glPushAttrib(GL11.GL_ALL_ATTRIB_BITS);
+        GL11.glPushAttrib(GL11.GL_ENABLE_BIT | GL11.GL_COLOR_BUFFER_BIT | GL11.GL_CURRENT_BIT | GL11.GL_TRANSFORM_BIT | GL11.GL_PIXEL_MODE_BIT | GL11.GL_TEXTURE_BIT);
         boolean mvPushed = false;
         boolean projPushed = false;
         try {
@@ -1905,7 +1954,7 @@ public final class FrostedGlass {
         if (aa < 0.5F) aa = 0.5F;
         if (aa > 1.5F) aa = 1.5F;
         int prevProgram = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
-        GL11.glPushAttrib(GL11.GL_ALL_ATTRIB_BITS);
+        GL11.glPushAttrib(GL11.GL_ENABLE_BIT | GL11.GL_COLOR_BUFFER_BIT | GL11.GL_CURRENT_BIT | GL11.GL_TRANSFORM_BIT | GL11.GL_PIXEL_MODE_BIT | GL11.GL_TEXTURE_BIT);
         boolean mvPushed = false;
         boolean projPushed = false;
         try {
@@ -2023,7 +2072,7 @@ public final class FrostedGlass {
         if (minD < pendingMinDimension) return false;
         int prevActive = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
         int prevProgram = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
-        GL11.glPushAttrib(GL11.GL_ALL_ATTRIB_BITS);
+        GL11.glPushAttrib(GL11.GL_ENABLE_BIT | GL11.GL_COLOR_BUFFER_BIT | GL11.GL_CURRENT_BIT | GL11.GL_TRANSFORM_BIT | GL11.GL_PIXEL_MODE_BIT | GL11.GL_TEXTURE_BIT);
         boolean mvPushed = false;
         boolean projPushed = false;
         try {
@@ -2139,7 +2188,15 @@ public final class FrostedGlass {
         GL11.glEnd();
     }
 
+    /**
+     * 取当前的 MVP。
+     * <p>
+     * {@code glGetFloat} 是同步点，会把命令队列刷下去。同一帧里 GUI 的
+     * 投影/模型矩阵不会变，而 HUD 上每块玻璃都要算一次包围盒，
+     * 所以按 {@code frameSeq} 缓存，一帧只读一次。
+     */
     private static float[] readMvp() {
+        if (mvpSeq == frameSeq) return MVP;
         MV_BUFFER.clear();
         GL11.glGetFloat(GL11.GL_MODELVIEW_MATRIX, MV_BUFFER);
         for (int i = 0; i < 16; i++) MV[i] = MV_BUFFER.get(i);
@@ -2156,6 +2213,7 @@ public final class FrostedGlass {
                 MVP[c * 4 + r] = sum;
             }
         }
+        mvpSeq = frameSeq;
         return MVP;
     }
 

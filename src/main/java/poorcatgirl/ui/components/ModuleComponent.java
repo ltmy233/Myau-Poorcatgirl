@@ -104,7 +104,11 @@ public class ModuleComponent implements Component {
             textColor = new Color(102, 102, 102).getRGB();
         }
         String moduleName = Lang.t(this.mod.getName());
-        Minecraft.getMinecraft().fontRendererObj.drawStringWithShadow(moduleName, (float) (this.category.getX() + this.category.getWidth() / 2 - Minecraft.getMinecraft().fontRendererObj.getStringWidth(moduleName) / 2), (float) (this.category.getY() + this.offsetY + 4), textColor);
+        float nameScale = poorcatgirl.ui.UiText.fit(Minecraft.getMinecraft().fontRendererObj, moduleName,
+                poorcatgirl.ui.UiText.moduleScale(), this.category.getWidth() - 6.0F, 1.0F);
+        poorcatgirl.ui.UiText.drawCentered(Minecraft.getMinecraft().fontRendererObj, moduleName,
+                this.category.getX() + this.category.getWidth() / 2.0F,
+                this.category.getY() + this.offsetY, 16.0F, textColor, true, nameScale);
         if (this.panelExpand && !this.settings.isEmpty()) {
             for (Component c : this.settings) {
                 if (c.isVisible()) {

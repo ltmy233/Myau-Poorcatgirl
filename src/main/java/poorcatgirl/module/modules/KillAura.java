@@ -99,7 +99,16 @@ public class KillAura extends Module {
     public final ModeProperty debugLog;
 
     private long getAttackDelay() {
-        return this.isBlocking ? (long) (1000.0F / RandomUtil.nextLong(this.autoBlockMinCPS.getValue().longValue(), this.autoBlockMaxCPS.getValue().longValue())) : 1000L / RandomUtil.nextLong(this.minCPS.getValue(), this.maxCPS.getValue());
+        long base = this.isBlocking
+                ? (long) (1000.0F / RandomUtil.nextLong(this.autoBlockMinCPS.getValue().longValue(), this.autoBlockMaxCPS.getValue().longValue()))
+                : 1000L / RandomUtil.nextLong(this.minCPS.getValue(), this.maxCPS.getValue());
+        // 真人的点击间隔不是等距的：在基准上叠 ±12% 抖动，偶尔多停一 tick
+        long jitter = (long) (base * RandomUtil.nextDouble(-0.12D, 0.12D));
+        if (RandomUtil.nextDouble(0.0D, 1.0D) < 0.06D) {
+            jitter += 45L + (long) RandomUtil.nextDouble(0.0D, 30.0D);
+        }
+        long result = base + jitter;
+        return result < 33L ? 33L : result;
     }
 
     private boolean isServerSafeAttackRange() {
@@ -332,9 +341,9 @@ public class KillAura extends Module {
         super("KillAura", false);
         this.lastTickProcessed = 0;
         this.mode = new ModeProperty("mode", 0, new String[]{"SINGLE", "SWITCH"});
-        this.sort = new ModeProperty("sort", 0, new String[]{"DISTANCE", "HEALTH", "HURT_TIME", "FOV"});
+        this.sort = new ModeProperty("sort", 2, new String[]{"DISTANCE", "HEALTH", "HURT_TIME", "FOV"});
         this.autoBlock = new ModeProperty(
-                "auto-block", 2, new String[]{"NONE", "VANILLA", "SPOOF", "HYPIXEL", "BLINK", "INTERACT", "SWAP", "LEGIT", "FAKE"}
+                "auto-block", 7, new String[]{"NONE", "VANILLA", "SPOOF", "HYPIXEL", "BLINK", "INTERACT", "SWAP", "LEGIT", "FAKE"}
         );
         this.autoBlockRequirePress = new BooleanProperty("auto-block-require-press", false);
         this.autoBlockMinCPS = new FloatProperty("auto-block-min-aps", 8.0F, 1.0F, 20.0F);
@@ -343,14 +352,14 @@ public class KillAura extends Module {
         this.swingRange = new FloatProperty("swing-range", 3.5F, 3.0F, 6.0F);
         this.attackRange = new FloatProperty("attack-range", 3.0F, 3.0F, 6.0F);
         this.fov = new IntProperty("fov", 360, 30, 360);
-        this.minCPS = new IntProperty("min-aps", 14, 1, 20);
-        this.maxCPS = new IntProperty("max-aps", 14, 1, 20);
+        this.minCPS = new IntProperty("min-aps", 8, 1, 20);
+        this.maxCPS = new IntProperty("max-aps", 12, 1, 20);
         this.switchDelay = new IntProperty("switch-delay", 150, 0, 1000);
         this.rotations = new ModeProperty("rotations", 2, new String[]{"NONE", "LEGIT", "SILENT", "LOCK_VIEW"});
         this.moveFix = new ModeProperty("move-fix", 1, new String[]{"NONE", "SILENT", "STRICT"});
-        this.smoothing = new PercentProperty("smoothing", 0);
-        this.angleStep = new IntProperty("angle-step", 90, 30, 180);
-        this.throughWalls = new BooleanProperty("through-walls", true);
+        this.smoothing = new PercentProperty("smoothing", 45);
+        this.angleStep = new IntProperty("angle-step", 35, 30, 180);
+        this.throughWalls = new BooleanProperty("through-walls", false);
         this.requirePress = new BooleanProperty("require-press", false);
         this.allowMining = new BooleanProperty("allow-mining", true);
         this.weaponsOnly = new BooleanProperty("weapons-only", true);

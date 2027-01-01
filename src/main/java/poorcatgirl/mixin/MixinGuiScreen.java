@@ -1,5 +1,6 @@
 package poorcatgirl.mixin;
 
+import meowtils.furiahvisuals.module.misc.rc.MenuBlurHooks;
 import poorcatgirl.wallpaper.WallpaperPlayer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiScreen;
@@ -24,6 +25,25 @@ public abstract class MixinGuiScreen {
             Minecraft mc = Minecraft.getMinecraft();
             if (shouldDrawWallpaper(mc)) {
                 poorcatgirl.wallpaper.MenuBackground.draw(new ScaledResolution(mc));
+                ci.cancel();
+            }
+        } catch (Throwable failure) {
+            logWallpaperFailure(failure);
+        }
+    }
+
+    /**
+     * RC-Client 的 PatchGuiScreen：世界背景（进游戏后打开的界面）先画模糊，
+     * 画出来了就不走原版的半透明黑布。
+     */
+    @Inject(
+            method = {"drawWorldBackground"},
+            at = {@At("HEAD")},
+            cancellable = true
+    )
+    private void rcMenuBlur(int tint, CallbackInfo ci) {
+        try {
+            if (MenuBlurHooks.drawWorldBackground(tint)) {
                 ci.cancel();
             }
         } catch (Throwable failure) {

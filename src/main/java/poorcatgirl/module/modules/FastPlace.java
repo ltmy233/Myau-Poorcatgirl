@@ -76,6 +76,13 @@ public class FastPlace extends Module {
                 this.delayMS = 0L;
                 return;
             }
+            RightClicker rightClicker = Poorcatgirl.moduleManager == null ? null
+                    : (RightClicker) Poorcatgirl.moduleManager.modules.get(RightClicker.class);
+            if (rightClicker != null && rightClicker.ownsRightClick()) {
+                // 右键连点接管了使用键，这里别去抢同一个计时器。
+                this.delayMS = 0L;
+                return;
+            }
             int rightClickDelayTimer = ((IAccessorMinecraft) mc).getRightClickDelayTimer();
             if (rightClickDelayTimer == 4) {
                 this.delayMS = this.delayMS + (long) (50.0F * this.delay.getValue());
