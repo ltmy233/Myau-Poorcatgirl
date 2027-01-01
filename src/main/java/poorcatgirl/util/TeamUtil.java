@@ -11,29 +11,80 @@ import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.scoreboard.ScorePlayerTeam;
 
 import java.awt.*;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.stream.Collectors;
 
 public class TeamUtil {
     private static final Minecraft mc = Minecraft.getMinecraft();
 
+    /** 上一次排好序的世界 tick + 实体数量，用来判断缓存能不能复用。 */
+    private static long entitySortStamp = Long.MIN_VALUE;
+    private static List<Entity> entitySortCache;
+
     public static boolean isEntityLoaded(Entity entity) {
         if (entity == null) return false;
         return TeamUtil.mc.theWorld.loadedEntityList.contains(entity);
     }
 
+    /**
+     * 按到相机的距离排序（远到近），远先画、近后画，近的盖住远的。
+     * <p>
+     * 原来的写法在排序比较器里现算距离、还拼 {@code UUID.toString()} 做次级比较：
+     * 一次排序比较 O(n log n) 次、每次两次开方加一次字符串拼接，
+     * 而这个方法每帧最多被 9 个模块（ESP / NameTags / Tracers / ItemESP /
+     * Indicators / Radar …）各调一次，实体一多就是纯浪费。
+     * <p>
+     * 现在改成：
+     * <ul>
+     *   <li>先把每个实体的距离算一遍塞进 HashMap，比较器只读表；</li>
+     *   <li>整份结果按「世界 tick + 实体数量」缓存——{@code posX/posY/posZ}
+     *       只在每个 tick 更新，同一 tick 内排序结果完全一样，所以缓存不会
+     *       改变任何行为，只是把 9 次排序压成 1 次。</li>
+     * </ul>
+     * 缓存有效期内返回同一个列表，调用方只读不写（现有调用点全是 stream 过滤
+     * 或 for-each），别在上面 add/remove。
+     */
     public static List<Entity> getLoadedEntitiesSorted() {
-        return TeamUtil.mc.theWorld.loadedEntityList.stream().sorted((entity1, entity2) -> {
-            double dist1 = mc.getRenderManager().getDistanceToCamera(entity1.posX, entity1.posY, entity1.posZ);
-            double dist2 = mc.getRenderManager().getDistanceToCamera(entity2.posX, entity2.posY, entity2.posZ);
-            if (dist1 < dist2) {
-                return 1;
+        if (TeamUtil.mc.theWorld == null) {
+            return new ArrayList<Entity>();
+        }
+        final List<Entity> loaded = TeamUtil.mc.theWorld.loadedEntityList;
+        // tick 只增不减，实体列表长度参与 key，保证中途增删会失效。
+        final long stamp = TeamUtil.mc.theWorld.getTotalWorldTime() * 131L + loaded.size();
+        if (stamp == entitySortStamp && entitySortCache != null) {
+            return entitySortCache;
+        }
+
+        final int size = loaded.size();
+        final HashMap<Entity, Double> dist = new HashMap<Entity, Double>(Math.max(16, size * 2));
+        for (int i = 0; i < size; i++) {
+            Entity e = loaded.get(i);
+            dist.put(e, TeamUtil.mc.getRenderManager().getDistanceToCamera(e.posX, e.posY, e.posZ));
+        }
+
+        ArrayList<Entity> sorted = new ArrayList<Entity>(loaded);
+        Collections.sort(sorted, new Comparator<Entity>() {
+            @Override
+            public int compare(Entity a, Entity b) {
+                double dist1 = dist.get(a);
+                double dist2 = dist.get(b);
+                if (dist1 < dist2) {
+                    return 1;
+                }
+                if (dist1 > dist2) {
+                    return -1;
+                }
+                return a.getUniqueID().toString().compareTo(b.getUniqueID().toString());
             }
-            if (dist1 > dist2) {
-                return -1;
-            }
-            return entity1.getUniqueID().toString().compareTo(entity2.getUniqueID().toString());
-        }).collect(Collectors.toList());
+        });
+
+        entitySortStamp = stamp;
+        entitySortCache = sorted;
+        return sorted;
     }
 
     public static float getHealthScore(EntityLivingBase entityLivingBase) {

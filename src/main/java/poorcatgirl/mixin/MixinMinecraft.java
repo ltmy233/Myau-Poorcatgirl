@@ -83,6 +83,7 @@ public abstract class MixinMinecraft {
         if (this.theWorld != null && this.thePlayer != null) {
             EventManager.call(new TickEvent(EventType.POST));
         }
+        poorcatgirl.wallpaper.WallpaperPlayer.get().tick();
         if (isVanillaMainMenu(this.currentScreen)) {
             displayPoorcatgirlMainMenu();
         }

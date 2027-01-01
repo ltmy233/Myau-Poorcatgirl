@@ -84,7 +84,7 @@ public class PoorcatgirlMainMenu extends GuiScreen implements GuiYesNoCallback {
         int bw = 100;
         int bh = 16;
         int gap = 4;
-        int rows = this.mc.isDemo() ? 4 : 6;
+        int rows = this.mc.isDemo() ? 4 : 7;
         int rx = this.width - 12 - bw;
         int colH = rows * bh + (rows - 1) * gap;
         int y = (this.height - colH) / 2;
@@ -111,6 +111,8 @@ public class PoorcatgirlMainMenu extends GuiScreen implements GuiYesNoCallback {
             this.buttonList.add(this.modButton = new GuiButton(6, rx, y, bw, bh, I18n.format("fml.menu.mods")));
             y += bh + gap;
             this.buttonList.add(this.altsButton = new GuiButton(14, rx, y, bw, bh, "Alt Manager"));
+            y += bh + gap;
+            this.buttonList.add(new GuiButton(15, rx, y, bw, bh, "音量"));
             y += bh + gap;
         }
         this.buttonList.add(new GuiButton(0, rx, y, bw, bh, I18n.format("menu.options")));
@@ -147,8 +149,10 @@ public class PoorcatgirlMainMenu extends GuiScreen implements GuiYesNoCallback {
         if (button.id == 5) this.mc.displayGuiScreen(new GuiLanguage(this, this.mc.gameSettings, this.mc.getLanguageManager()));
         if (button.id == 1) this.mc.displayGuiScreen(new GuiSelectWorld(this));
         if (button.id == 2) this.mc.displayGuiScreen(new GuiMultiplayer(this));
+        if (button.id == 6) this.mc.displayGuiScreen(new net.minecraftforge.fml.client.GuiModList(this));
         if (button.id == 4) this.mc.shutdown();
         if (button.id == 14) this.mc.displayGuiScreen(new me.ksyz.accountmanager.gui.GuiAccountManager(this));
+        if (button.id == 15) this.mc.displayGuiScreen(new GuiVolume(this));
         if (button.id == 11) this.mc.launchIntegratedServer("Demo_World", "Demo_World", DemoWorldServer.demoWorldSettings);
         if (button.id == 12) {
             ISaveFormat isaveformat = this.mc.getSaveLoader();
@@ -254,7 +258,7 @@ public class PoorcatgirlMainMenu extends GuiScreen implements GuiYesNoCallback {
 
         // 标题：优先渲染器，失败退回手画
         if (!TitleRenderer.render(this.width, this.height)) {
-            String title = "Poorcatgirl";
+            String title = "ASUKA";
             GlStateManager.pushMatrix();
             float scale = 3.5F;
             GlStateManager.scale(scale, scale, scale);

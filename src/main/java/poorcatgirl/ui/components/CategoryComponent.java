@@ -113,7 +113,7 @@ public class CategoryComponent {
         int displayHeight = Math.min(height, effectiveMaxHeight);
         float panelH = openPanel ? this.bh + displayHeight + 4 : this.bh + 3;
         if (openPanel) {
-            // v2.3 black plate stays; Gaussian blur goes underneath, outer silhouette rounded.
+            // v3.1 black plate stays; Gaussian blur goes underneath, outer silhouette rounded.
             ScaledResolution sr = new ScaledResolution(Minecraft.getMinecraft());
             poorcatgirl.util.FrostedGlass.drawGuiBlur(this.x - 1, this.y,
                     this.width + 2, panelH, PANEL_RADIUS, PANEL_RADIUS,
@@ -125,8 +125,10 @@ public class CategoryComponent {
         poorcatgirl.util.RenderUtil.drawRoundedRect(this.x - 1, this.y,
                 this.width + 2, this.bh + 3, PANEL_RADIUS,
                 new Color(0, 0, 0, 186).getRGB(), true, true, !openPanel, !openPanel);
-        renderer.drawString(Lang.t(this.categoryName), (float) (this.x + 2), (float) (this.y + 4), -1, false);
-        renderer.drawString(this.categoryOpened ? "-" : "+", (float) (this.x + marginX), (float) ((double) this.y + marginY), Color.white.getRGB(), false);
+        poorcatgirl.ui.UiText.drawInRow(renderer, Lang.t(this.categoryName), (float) (this.x + 2), (float) this.y,
+                (float) this.bh, -1, false, poorcatgirl.ui.UiText.titleScale());
+        poorcatgirl.ui.UiText.drawInRow(renderer, this.categoryOpened ? "-" : "+", (float) (this.x + marginX), (float) this.y,
+                (float) this.bh, Color.white.getRGB(), false, poorcatgirl.ui.UiText.titleScale());
         if (this.categoryOpened && !this.modulesInCategory.isEmpty()) {
             int renderHeight = 0;
             int scrollOffset = (int) Math.round(animScroll);
@@ -247,6 +249,25 @@ public class CategoryComponent {
         }
         int top = this.y + this.bh + 3;
         return mouseY >= top && mouseY < top + Math.min(height, getEffectiveMaxHeight());
+    }
+
+    public void revealModule(Module module) {
+        int offset = 0;
+        int total = 0;
+        for (Component c : this.modulesInCategory) {
+            total += c.getHeight();
+        }
+        int max = Math.max(0, total - getEffectiveMaxHeight());
+        for (Component c : this.modulesInCategory) {
+            if (c instanceof ModuleComponent && ((ModuleComponent) c).mod == module) {
+                ((ModuleComponent) c).panelExpand = true;
+                this.scroll = Math.max(0, Math.min(max, offset - 4));
+                this.animScroll = this.scroll;
+                this.scrollVelocity = 0.0D;
+                return;
+            }
+            offset += c.getHeight();
+        }
     }
 
     public String getName() {

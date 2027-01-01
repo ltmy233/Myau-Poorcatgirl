@@ -30,8 +30,8 @@ public class GlowShader extends Shader {
     public void onUse() {
         GL20.glUseProgram(this.programId);
         int texLoc = this.getUniformLocationCached("texture");
+        // sampler2D 只能走 glUniform1i；用 glUniform4f 会直接抛 GL_INVALID_OPERATION(1282)
         GL20.glUniform1i(texLoc, 0);
-        GL20.glUniform4f(texLoc, 1.0f, 1.0f, 1.0f, 1.0f);
     }
 
     public void W(Color color) {

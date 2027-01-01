@@ -29,17 +29,16 @@ public class KeyPropertyComponent implements Component {
 
     @Override
     public void draw(AtomicInteger offset) {
-        GL11.glPushMatrix();
-        GL11.glScaled(0.5D, 0.5D, 0.5D);
         String text = this.binding
                 ? Lang.t(BindStage.binding)
                 : Lang.t(this.property.getName()).replace("-", " ") + ": " + KeyBindUtil.getKeyName(this.property.getValue());
         int color = ((HUD) Poorcatgirl.moduleManager.modules.get(HUD.class))
                 .getColor(System.currentTimeMillis(), offset.get()).getRGB();
-        Minecraft.getMinecraft().fontRendererObj.drawStringWithShadow(text,
-                (float) ((this.parentModule.category.getX() + 4) * 2),
-                (float) ((this.parentModule.category.getY() + this.offsetY + 3) * 2), color);
-        GL11.glPopMatrix();
+        float scale = poorcatgirl.ui.UiText.fit(Minecraft.getMinecraft().fontRendererObj, text,
+                poorcatgirl.ui.UiText.settingsScale(), this.parentModule.category.getWidth() - 8.0F, 0.5F);
+        poorcatgirl.ui.UiText.drawInRow(Minecraft.getMinecraft().fontRendererObj, text,
+                this.parentModule.category.getX() + 4,
+                this.parentModule.category.getY() + this.offsetY, 12.0F, color, true, scale);
     }
 
     @Override

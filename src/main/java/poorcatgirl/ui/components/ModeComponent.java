@@ -25,15 +25,18 @@ public class ModeComponent implements Component {
     }
 
     public void draw(AtomicInteger offset) {
-        GL11.glPushMatrix();
-        GL11.glScaled(0.5D, 0.5D, 0.5D);
         String mode = this.property.getModeString();
         mode = Lang.t(mode.replace("_", " "));
         String label = Lang.t(this.property.getName()) + ": ";
-        int bruhWidth = (int) (Minecraft.getMinecraft().fontRendererObj.getStringWidth(label) * 0.5);
-        Minecraft.getMinecraft().fontRendererObj.drawString(label, (float) ((this.parentModule.category.getX() + 4) * 2), (float) ((this.parentModule.category.getY() + this.offsetY + 4) * 2), 0xffffffff, true);
-        Minecraft.getMinecraft().fontRendererObj.drawString(ChatColors.formatColor("&9" + mode.substring(0, 1).toUpperCase() + mode.substring(1).toLowerCase()), (float) ((this.parentModule.category.getX() + 4 + bruhWidth) * 2), (float) ((this.parentModule.category.getY() + this.offsetY + 4) * 2), -1, true);
-        GL11.glPopMatrix();
+        String value = ChatColors.formatColor("&9" + mode.substring(0, 1).toUpperCase() + mode.substring(1).toLowerCase());
+        float scale = poorcatgirl.ui.UiText.fit(Minecraft.getMinecraft().fontRendererObj, label + value,
+                poorcatgirl.ui.UiText.settingsScale(), this.parentModule.category.getWidth() - 8.0F, 0.5F);
+        float x = this.parentModule.category.getX() + 4;
+        float y = this.parentModule.category.getY() + this.offsetY;
+        poorcatgirl.ui.UiText.drawInRow(Minecraft.getMinecraft().fontRendererObj, label, x, y, 12.0F, 0xffffffff, true, scale);
+        poorcatgirl.ui.UiText.drawInRow(Minecraft.getMinecraft().fontRendererObj, value,
+                x + poorcatgirl.ui.UiText.width(Minecraft.getMinecraft().fontRendererObj, label, scale),
+                y, 12.0F, -1, true, scale);
     }
 
     public void update(int mousePosX, int mousePosY) {

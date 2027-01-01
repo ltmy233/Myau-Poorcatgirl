@@ -1,5 +1,6 @@
 package poorcatgirl.mixin;
 
+import meowtils.furiahvisuals.module.misc.rc.PlantHider;
 import poorcatgirl.Poorcatgirl;
 import poorcatgirl.module.modules.BedESP;
 import poorcatgirl.module.modules.Xray;
@@ -21,6 +22,21 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 @SideOnly(Side.CLIENT)
 @Mixin(value = {BlockRendererDispatcher.class}, priority = 9999)
 public abstract class MixinBlockRendererDispatcher {
+    /**
+     * RC-Client 的 PatchBlockRendererDispatcher：性能优化勾着的时候
+     * 高草、花、双株植物、枯灌木和树苗整块不渲染。
+     */
+    @Inject(
+            method = {"renderBlock"},
+            at = {@At("HEAD")},
+            cancellable = true
+    )
+    private void rcHidePlants(IBlockState state, CallbackInfoReturnable<Boolean> cir) {
+        if (PlantHider.isHidden(state)) {
+            cir.setReturnValue(false);
+        }
+    }
+
     @Inject(
             method = {"renderBlock"},
             at = {@At("HEAD")}

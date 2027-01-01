@@ -10,7 +10,7 @@ jar 体积这么大是因为塞了主界面的动态背景mp4（1080P 60FPS）
 ./gradlew build
 ```
 
-输出 `build/libs/Poorcatgirl V2.5.jar`
+输出 `build/libs/Poorcatgirl V3.1.jar`
 
 ## 声明
 

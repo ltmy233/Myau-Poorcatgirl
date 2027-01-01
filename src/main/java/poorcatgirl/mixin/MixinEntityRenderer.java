@@ -131,6 +131,20 @@ public abstract class MixinEntityRenderer {
     )
     private void renderWorldPass(int integer, float float2, long long3, CallbackInfo callbackInfo) {
         EventManager.call(new Render3DEvent(float2));
+        // 世界几何已经画完、手还没画：FuriahVisuals 的拖尾 / 击杀特效就在这一刀切进来。
+        meowtils.furiahvisuals.hook.FrameHooks.hand();
+    }
+
+    /**
+     * 世界和手都画完了、HUD 还没开始。
+     * 后处理放这里，HUD 不会被一起糊掉。
+     */
+    @Inject(
+            method = {"renderWorldPass"},
+            at = {@At("RETURN")}
+    )
+    private void afterWorldPass(int integer, float float2, long long3, CallbackInfo callbackInfo) {
+        EventManager.call(new poorcatgirl.events.WorldPostRenderEvent(float2));
     }
 
     @ModifyConstant(
@@ -141,6 +155,10 @@ public abstract class MixinEntityRenderer {
             )}
     )
     private float hurtCameraEffect(float float1) {
+        // RC-Client 的 HurtCamHooks：受击无抖动开着就一根轴都不转。
+        if (meowtils.furiahvisuals.module.misc.rc.RcOptions.noHurtShake) {
+            return 0.0F;
+        }
         if (Poorcatgirl.moduleManager == null) {
             return float1;
         } else {

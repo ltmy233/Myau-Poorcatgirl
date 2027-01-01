@@ -41,6 +41,11 @@ public abstract class Property<T> {
         return this.value;
     }
 
+    /** 构造时传入的初始值，用于重置配置。 */
+    public T getDefaultValue() {
+        return this.type;
+    }
+
     public abstract String formatValue();
 
     public boolean setValue(Object object) {

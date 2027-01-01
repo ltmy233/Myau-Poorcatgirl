@@ -1,5 +1,6 @@
 package poorcatgirl.mixin;
 
+import meowtils.furiahvisuals.module.misc.rc.RcParticles;
 import poorcatgirl.Poorcatgirl;
 import poorcatgirl.event.EventManager;
 import poorcatgirl.event.types.EventType;
@@ -146,6 +147,32 @@ public abstract class MixinEntityPlayerSP extends MixinEntityPlayer {
     private boolean isUsing(EntityPlayerSP entityPlayerSP) {
         NoSlow noSlow = (NoSlow) Poorcatgirl.moduleManager.modules.get(NoSlow.class);
         return (!noSlow.isEnabled() || !noSlow.isAnyActive()) && entityPlayerSP.isUsingItem();
+    }
+
+    /**
+     * RC-Client 的 PatchEntityPlayerSPParticles：暴击 / 附魔暴击的粒子
+     * 在本地玩家这边直接不生成。
+     */
+    @Inject(
+            method = {"onCriticalHit"},
+            at = {@At("HEAD")},
+            cancellable = true
+    )
+    private void rcNoCrit(net.minecraft.entity.Entity entity, CallbackInfo ci) {
+        if (RcParticles.cancelCrit()) {
+            ci.cancel();
+        }
+    }
+
+    @Inject(
+            method = {"onEnchantmentCritical"},
+            at = {@At("HEAD")},
+            cancellable = true
+    )
+    private void rcNoEnchantCrit(net.minecraft.entity.Entity entity, CallbackInfo ci) {
+        if (RcParticles.cancelEnchantCrit()) {
+            ci.cancel();
+        }
     }
 
     @Redirect(

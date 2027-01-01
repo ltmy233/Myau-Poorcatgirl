@@ -19,7 +19,7 @@ import java.io.InputStream;
 import java.nio.ByteBuffer;
 
 public final class TitleRenderer {
-    private static final String TEXT = "Poorcatgirl";
+    private static final String TEXT = "ASUKA";
     private static final String FONT_PATH = "/assets/poorcatgirl/fonts/Pacifico-Regular.ttf";
     private static final float TEXT_HEIGHT = 40.0F;
 

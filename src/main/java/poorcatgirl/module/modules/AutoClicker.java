@@ -6,6 +6,7 @@ import poorcatgirl.event.types.EventType;
 import poorcatgirl.event.types.Priority;
 import poorcatgirl.events.LeftClickMouseEvent;
 import poorcatgirl.events.TickEvent;
+import poorcatgirl.mixin.IAccessorMinecraft;
 import poorcatgirl.module.Module;
 import poorcatgirl.util.*;
 import poorcatgirl.property.properties.BooleanProperty;

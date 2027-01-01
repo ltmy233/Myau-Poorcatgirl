@@ -13,7 +13,7 @@ public final class EventAPI {
     /**
      * 版本号。
      */
-    public static final String VERSION = String.format("%s-%s", "0.7", "beta");
+    public static final String VERSION = "3.1";
     /**
      * 作者。
      */

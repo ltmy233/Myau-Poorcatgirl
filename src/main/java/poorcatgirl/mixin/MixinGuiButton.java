@@ -84,10 +84,12 @@ public abstract class MixinGuiButton {
             float t;
             String text;
             if ((Object) this instanceof GuiOptionSlider) {
-                IAccessorGuiOptionSlider slider = (IAccessorGuiOptionSlider) (Object) this;
-                t = slider.getSliderValue();
+                // 不要在这里声明 IAccessorGuiOptionSlider 类型的局部变量。
+                // Mixin 会尝试重映射局部变量表里的类型，而 GuiOptionSlider 是 GuiButton 的子类，
+                // 该接口不在 GuiButton 的继承链里，会导致 MixinGuiButton 整体注入失败。
+                t = ((IAccessorGuiOptionSlider) (Object) this).getSliderValue();
                 text = this.displayString;
-                GameSettings.Options options = slider.getOptions();
+                GameSettings.Options options = ((IAccessorGuiOptionSlider) (Object) this).getOptions();
                 if (options != null) {
                     String label;
                     try {
@@ -101,11 +103,11 @@ public abstract class MixinGuiButton {
                             : label + ": " + Math.round(denormalized);
                 }
             } else {
-                IAccessorGuiSlider slider = (IAccessorGuiSlider) (Object) this;
-                t = slider.getSliderPosition();
+                // 同上：局部变量不要声明 IAccessorGuiSlider 类型，否则 Mixin 重映射会失败。
+                t = ((IAccessorGuiSlider) (Object) this).getSliderPosition();
                 String label;
                 try {
-                    label = slider.callGetDisplayString();
+                    label = ((IAccessorGuiSlider) (Object) this).callGetDisplayString();
                 } catch (Throwable ignored) {
                     label = this.displayString;
                 }

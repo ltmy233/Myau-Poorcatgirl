@@ -566,30 +566,56 @@ public class RenderUtil {
         GL11.glEnd();
     }
 
+    /**
+     * 把实体的包围盒投影成屏幕矩形。
+     * <p>
+     * 原来 8 个顶点<b>每个</b>都要重新 {@code glGetFloat(MODELVIEW)}、
+     * {@code glGetFloat(PROJECTION)}、{@code glGetInteger(VIEWPORT)}，
+     * 一个实体就是 24 次 GL 查询。{@code glGet*} 会强制驱动把命令队列
+     * 同步刷下去（隐式 glFinish 语义），是 CPU 侧最贵的操作之一，
+     * 每帧对每个玩家做几十次，帧时间就被死死卡在 30 帧上下。
+     * <p>
+     * 同一次调用里这三个矩阵/视口根本不会变，所以只在循环外取一次。
+     * 同时把 renderPos 与 partialTicks 也提到循环外，少算 8 遍。
+     */
     public static Vector4d projectToScreen(Entity entity, double screenScale) {
-        Vector4d vector4d;
-        {
-            double d3 = RenderUtil.lerpDouble(entity.posX, entity.lastTickPosX, ((IAccessorMinecraft) RenderUtil.mc).getTimer().renderPartialTicks);
-            double d4 = RenderUtil.lerpDouble(entity.posY, entity.lastTickPosY, ((IAccessorMinecraft) RenderUtil.mc).getTimer().renderPartialTicks);
-            double d5 = RenderUtil.lerpDouble(entity.posZ, entity.lastTickPosZ, ((IAccessorMinecraft) RenderUtil.mc).getTimer().renderPartialTicks);
-            AxisAlignedBB axisAlignedBB = entity.getEntityBoundingBox().expand(0.1f, 0.1f, 0.1f).offset(d3 - entity.posX, d4 - entity.posY, d5 - entity.posZ);
-            vector4d = null;
-            for (Vector3d vector3d : new Vector3d[]{new Vector3d(axisAlignedBB.minX, axisAlignedBB.minY, axisAlignedBB.minZ), new Vector3d(axisAlignedBB.minX, axisAlignedBB.maxY, axisAlignedBB.minZ), new Vector3d(axisAlignedBB.maxX, axisAlignedBB.minY, axisAlignedBB.minZ), new Vector3d(axisAlignedBB.maxX, axisAlignedBB.maxY, axisAlignedBB.minZ), new Vector3d(axisAlignedBB.minX, axisAlignedBB.minY, axisAlignedBB.maxZ), new Vector3d(axisAlignedBB.minX, axisAlignedBB.maxY, axisAlignedBB.maxZ), new Vector3d(axisAlignedBB.maxX, axisAlignedBB.minY, axisAlignedBB.maxZ), new Vector3d(axisAlignedBB.maxX, axisAlignedBB.maxY, axisAlignedBB.maxZ)}) {
-                GL11.glGetFloat(GL11.GL_MODELVIEW_MATRIX, modelViewBuffer);
-                GL11.glGetFloat(GL11.GL_PROJECTION_MATRIX, projectionBuffer);
-                GL11.glGetInteger(GL11.GL_VIEWPORT, viewportBuffer);
-                if (!GLU.gluProject((float) (vector3d.x - ((IAccessorRenderManager) mc.getRenderManager()).getRenderPosX()), (float) (vector3d.y - ((IAccessorRenderManager) mc.getRenderManager()).getRenderPosY()), (float) (vector3d.z - ((IAccessorRenderManager) mc.getRenderManager()).getRenderPosZ()), modelViewBuffer, projectionBuffer, viewportBuffer, vectorBuffer))
-                    continue;
-                vector3d = new Vector3d((double) vectorBuffer.get(0) / screenScale, (double) ((float) Display.getHeight() - vectorBuffer.get(1)) / screenScale, vectorBuffer.get(2));
-                if (!(vector3d.z >= 0.0) || !(vector3d.z < 1.0)) continue;
-                if (vector4d == null) {
-                    vector4d = new Vector4d(vector3d.x, vector3d.y, vector3d.z, 0.0);
-                }
-                vector4d.x = Math.min(vector3d.x, vector4d.x);
-                vector4d.y = Math.min(vector3d.y, vector4d.y);
-                vector4d.z = Math.max(vector3d.x, vector4d.z);
-                vector4d.w = Math.max(vector3d.y, vector4d.w);
+        float partial = ((IAccessorMinecraft) RenderUtil.mc).getTimer().renderPartialTicks;
+        double d3 = RenderUtil.lerpDouble(entity.posX, entity.lastTickPosX, partial);
+        double d4 = RenderUtil.lerpDouble(entity.posY, entity.lastTickPosY, partial);
+        double d5 = RenderUtil.lerpDouble(entity.posZ, entity.lastTickPosZ, partial);
+        AxisAlignedBB axisAlignedBB = entity.getEntityBoundingBox().expand(0.1f, 0.1f, 0.1f)
+                .offset(d3 - entity.posX, d4 - entity.posY, d5 - entity.posZ);
+
+        // 三个矩阵/视口一次取齐，8 个顶点复用
+        GL11.glGetFloat(GL11.GL_MODELVIEW_MATRIX, modelViewBuffer);
+        GL11.glGetFloat(GL11.GL_PROJECTION_MATRIX, projectionBuffer);
+        GL11.glGetInteger(GL11.GL_VIEWPORT, viewportBuffer);
+
+        float camX = (float) ((IAccessorRenderManager) mc.getRenderManager()).getRenderPosX();
+        float camY = (float) ((IAccessorRenderManager) mc.getRenderManager()).getRenderPosY();
+        float camZ = (float) ((IAccessorRenderManager) mc.getRenderManager()).getRenderPosZ();
+        float dispHeight = (float) Display.getHeight();
+
+        Vector4d vector4d = null;
+        for (int i = 0; i < 8; i++) {
+            double vx = (i & 4) != 0 ? axisAlignedBB.maxX : axisAlignedBB.minX;
+            double vy = (i & 2) != 0 ? axisAlignedBB.maxY : axisAlignedBB.minY;
+            double vz = (i & 1) != 0 ? axisAlignedBB.maxZ : axisAlignedBB.minZ;
+            if (!GLU.gluProject((float) (vx - camX), (float) (vy - camY), (float) (vz - camZ),
+                    modelViewBuffer, projectionBuffer, viewportBuffer, vectorBuffer)) {
+                continue;
             }
+            double sx = (double) vectorBuffer.get(0) / screenScale;
+            double sy = ((double) dispHeight - vectorBuffer.get(1)) / screenScale;
+            double sz = vectorBuffer.get(2);
+            if (!(sz >= 0.0) || !(sz < 1.0)) continue;
+            if (vector4d == null) {
+                vector4d = new Vector4d(sx, sy, sx, sy);
+            }
+            if (sx < vector4d.x) vector4d.x = sx;
+            if (sy < vector4d.y) vector4d.y = sy;
+            if (sx > vector4d.z) vector4d.z = sx;
+            if (sy > vector4d.w) vector4d.w = sy;
         }
         return vector4d;
     }

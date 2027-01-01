@@ -30,11 +30,10 @@ public class BindComponent implements Component {
     }
 
     public void draw(AtomicInteger offset) {
-        GL11.glPushMatrix();
-        GL11.glScaled(0.5D, 0.5D, 0.5D);
         String displayText = this.isBinding ? Lang.t(BindStage.binding) : Lang.t(BindStage.bind) + ": " + KeyBindUtil.getKeyName(this.parentModule.mod.getKey());
-        this.renderText(displayText, ((HUD) Poorcatgirl.moduleManager.modules.get(HUD.class)).getColor(System.currentTimeMillis(), offset.get()).getRGB());
-        GL11.glPopMatrix();
+        float scale = poorcatgirl.ui.UiText.fit(Minecraft.getMinecraft().fontRendererObj, displayText,
+                poorcatgirl.ui.UiText.settingsScale(), this.parentModule.category.getWidth() - 8.0F, 0.5F);
+        this.renderText(displayText, ((HUD) Poorcatgirl.moduleManager.modules.get(HUD.class)).getColor(System.currentTimeMillis(), offset.get()).getRGB(), scale);
     }
 
     @Override
@@ -120,7 +119,9 @@ public class BindComponent implements Component {
         return true;
     }
 
-    private void renderText(String s, int color) {
-        Minecraft.getMinecraft().fontRendererObj.drawStringWithShadow(s, (float) ((this.parentModule.category.getX() + 4) * 2), (float) ((this.parentModule.category.getY() + this.offsetY + 3) * 2), color);
+    private void renderText(String s, int color, float scale) {
+        poorcatgirl.ui.UiText.drawInRow(Minecraft.getMinecraft().fontRendererObj, s,
+                this.parentModule.category.getX() + 4,
+                this.parentModule.category.getY() + this.offsetY, 12.0F, color, true, scale);
     }
 }
